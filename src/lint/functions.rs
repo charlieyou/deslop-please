@@ -17,8 +17,8 @@ use crate::settings::{Settings, Traps, lists};
 /// function may hold before it wants splitting.
 const MOST_LINES: usize = 150;
 
-/// The most branching points (`if`, `match`, loops, `&&`, `||`) in one
-/// non-test function.
+/// The most branching points (`if`, `match`, loops, and each run of one
+/// of `&&` and `||`) in one non-test function.
 const MOST_BRANCHES: usize = 30;
 
 /// The most non-`self` parameters one non-test function may take.
@@ -105,9 +105,11 @@ pub fn check(model: &Model, graph: &Graph, scope: Option<NodeId>) -> Vec<Diagnos
         if item.trait_impl || item.extern_abi {
             continue;
         }
-        // A struct of its parameters would be built once, for one call.
+        // A struct of its parameters would be built once, for one call. A
+        // `pub(crate)` or `pub(super)` function's callers are all in the
+        // workspace too; only a `pub` one may have more elsewhere.
         let spared = model.settings.wide_signature.single_call_site
-            && item.visibility == Visibility::Private
+            && item.visibility != Visibility::Pub
             && called_once.contains(&id);
         if !spared {
             diagnostics.extend(wide(&found, &metrics));

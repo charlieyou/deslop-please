@@ -93,7 +93,8 @@ configuration, as `cargo check --workspace` takes it:
 
 A run checks one configuration: the host's target with default features,
 unless these flags or cargo's own configuration (`build.target`, `RUSTFLAGS`)
-choose another. Code behind a `cfg` that it leaves off, such as a
+choose another, and with each of the `test-features` of deslop-please.toml
+that a member declares on. Code behind a `cfg` that it leaves off, such as a
 `#[cfg(windows)]` module on Linux, is not checked: run once for each
 configuration that matters.
 
@@ -234,8 +235,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(options: Options) -> Result<bool, Error> {
+fn run(mut options: Options) -> Result<bool, Error> {
     let workspace = Workspace::discover()?;
+    with_test_features(&workspace, &mut options.configuration);
     let model = load_model(&workspace, &options.configuration)?;
     let scope = match &options.scope {
         Some(query) => Some(
@@ -295,6 +297,23 @@ fn run(options: Options) -> Result<bool, Error> {
         );
     }
     Ok(reported.is_empty() && (!options.strict_allow || tighter.is_empty()))
+}
+
+/// Turns on each of `test-features` that a member declares, so that the
+/// lints see the code only it builds, which they read as tests'. A test
+/// feature should build nothing else: code behind `cfg(not(feature = ..))`
+/// of one is then left out of the index.
+fn with_test_features(workspace: &Workspace, configuration: &mut Configuration) {
+    let test_features = workspace.settings.test_features.iter().flatten();
+    for feature in test_features {
+        let declared = workspace
+            .packages
+            .iter()
+            .any(|package| package.features.contains(feature));
+        if declared {
+            configuration.features(feature);
+        }
+    }
 }
 
 fn load_model(workspace: &Workspace, configuration: &Configuration) -> Result<Model, Error> {

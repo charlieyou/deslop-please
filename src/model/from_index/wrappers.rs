@@ -89,6 +89,7 @@ impl<'a> Builder<'a> {
             to_read: text.lends_to_read,
             whole: text.whole,
             bare: text.bare,
+            picks: text.picks,
         })
     }
 

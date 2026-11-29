@@ -79,6 +79,7 @@ fn rename_getters(model: &Model, graph: &Graph, scope: Option<NodeId>) -> Vec<Di
                 to_read: true,
                 whole: false,
                 bare: true,
+                ..
             } => match (&lent[..], &copied[..]) {
                 ([field], []) => Some((getter, *field, false)),
                 ([], [field]) => Some((getter, *field, true)),

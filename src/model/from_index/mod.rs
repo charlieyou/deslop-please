@@ -1700,6 +1700,7 @@ mod tests {
             targets: Vec::new(),
             dependencies: Vec::new(),
             feature_deps: HashSet::new(),
+            features: HashSet::new(),
         };
         let workspace = Workspace {
             root: "/w".into(),

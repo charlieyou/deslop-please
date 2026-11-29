@@ -406,11 +406,11 @@ fn a_long_file_and_a_wide_directory_are_reported_until_they_are_split() {
             std::fs::write(socket.join(format!("part{n}.rs")), part).unwrap();
         }
     };
-    // 2,000 lines, and 15 files: at the most, not past it.
-    parts(13);
+    // 2,000 lines, and 15 files beside `mod.rs`: at the most, not past it.
+    parts(14);
     assert_eq!(keys(&workspace), Vec::<String>::new());
 
-    parts(14);
+    parts(15);
     std::fs::write(&kinds, padded + "pub struct Late;\n").unwrap();
     let result = run(&workspace, &[]);
     assert_eq!(result.code, Some(1));
@@ -418,8 +418,9 @@ fn a_long_file_and_a_wide_directory_are_reported_until_they_are_split() {
         "error[wide-directory]: `src/socket/` is wide: it holds 16 files and directories, \
          more than 15\n\
          \x20 --> src/socket/mod.rs:1:1\n\
-         \x20 = note: 16 files: datagram.rs, mod.rs, part1.rs, part10.rs, part11.rs, \
-         part12.rs, part13.rs, +9 more\n\
+         \x20 = note: 16 files: datagram.rs, part1.rs, part10.rs, part11.rs, part12.rs, \
+         part13.rs, part14.rs, +9 more\n\
+         \x20 = note: not counted: mod.rs\n\
          \x20                        15\n\
          \x20   holds  ███████████████│█ 16\n"
     ));

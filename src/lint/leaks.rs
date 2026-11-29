@@ -9,8 +9,9 @@
 //! what it is, not on how the struct keeps it. Neither is calling a method
 //! that passes the call on to a field, whose callers never see the field.
 //! Its insiders are its own definition and methods, wherever their `impl`
-//! blocks are, and the things in its tangle. Visibility keywords play no
-//! part.
+//! blocks are, and the things in its tangle; with `home-module`, also its
+//! module's code, for its fields that are not `pub`. Otherwise visibility
+//! keywords play no part.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -60,7 +61,7 @@ impl<'a> Survey<'a> {
             let tangle = graph.tangle_of[owner.index()];
             let insider = usage.user.is_some_and(|user| {
                 user == owner || (tangle.is_some() && graph.tangle_of[user.index()] == tangle)
-            }) || (field.visibility == Visibility::Private
+            }) || (field.visibility != Visibility::Pub
                 && at_home(model, graph, usage));
             if !insider {
                 outside.entry(usage.item).or_default().push(usage);
@@ -89,10 +90,10 @@ impl<'a> Survey<'a> {
                 (false, visibility) => visibility,
             }
         };
-        // A field narrowed to private is its home module's to use.
+        // A field narrowed from `pub` is its home module's to use.
         let outsiders = |field: ItemId| -> Vec<&Use> {
             let uses = self.outside.get(&field).into_iter().flatten().copied();
-            if narrowed.contains(&field) && visibility(field) == Visibility::Private {
+            if narrowed.contains(&field) {
                 uses.filter(|usage| !at_home(model, graph, usage)).collect()
             } else {
                 uses.collect()
@@ -129,7 +130,8 @@ fn leaks<'a>(model: &Model, uses: Vec<&'a Use>, serde: bool) -> Vec<&'a Use> {
 }
 
 /// Whether `usage` is in the home module of the type it uses a field of,
-/// which `home-module` makes an insider for a private field.
+/// which `home-module` makes an insider for a field that is not `pub`:
+/// private, `pub(super)` or `pub(crate)`.
 fn at_home(model: &Model, graph: &Graph, usage: &Use) -> bool {
     let Some(owner) = graph.thing_of[usage.item.index()] else {
         return false;
@@ -141,7 +143,7 @@ fn at_home(model: &Model, graph: &Graph, usage: &Use) -> bool {
 /// Of `over`, fields that `over-public` would ask to narrow, those it must
 /// not: narrowed one step, each would make `field-leak` report fields of
 /// its struct, which it does not now. With `home-module`, a struct that
-/// keeps no field keeps one that only its module uses, once it is private,
+/// keeps no field keeps one that only its module uses, once it is no `pub`,
 /// and then its other fields that outsiders use leak. When narrowing all
 /// of a struct's together makes no report, none is held: each that only
 /// its module uses is kept, but none is left to leak.
@@ -514,6 +516,7 @@ mod tests {
             to_read: true,
             whole: false,
             bare: true,
+            picks: false,
         };
         sample.model.wrappers.insert(getter, hands_out(false));
         let drained = sample.item(queue, "drained", ItemKind::Function);
@@ -542,6 +545,7 @@ mod tests {
             to_read: true,
             whole: false,
             bare: true,
+            picks: false,
         };
         sample.model.wrappers.insert(getter, lends);
         // `*queue.head()`

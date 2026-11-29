@@ -17,6 +17,9 @@ const MOST_FIELDS: usize = 15;
 /// The most variants one enum may hold before it wants splitting.
 const MOST_VARIANTS: usize = 25;
 
+/// clap's derives of a command line's schema, which `clap-derives` spares.
+const CLAP_DERIVES: [&str; 3] = ["Parser", "Args", "Subcommand"];
+
 pub fn check(model: &Model, graph: &Graph, scope: Option<NodeId>) -> Vec<Diagnostic> {
     let mut diagnostics = check_structs(model, graph, scope);
     diagnostics.extend(check_enums(model, graph, scope));
@@ -58,7 +61,7 @@ fn check_structs(model: &Model, graph: &Graph, scope: Option<NodeId>) -> Vec<Dia
         let type_item = graph.things[thing.index()].item;
         let passive = policy.passive_records && !working.contains(&type_item);
         if model.is_serde(type_item)
-            || (policy.clap_derives && model.derives(type_item, &["Parser", "Args", "Subcommand"]))
+            || (policy.clap_derives && model.derives(type_item, &CLAP_DERIVES))
             || (passive
                 && policy
                     .most_passive_fields
@@ -121,11 +124,8 @@ fn check_enums(model: &Model, graph: &Graph, scope: Option<NodeId>) -> Vec<Diagn
         }
     }
 
-    let most = model
-        .settings
-        .wide_enum
-        .most_variants
-        .unwrap_or(MOST_VARIANTS);
+    let policy = &model.settings.wide_enum;
+    let most = policy.most_variants.unwrap_or(MOST_VARIANTS);
     let mut diagnostics = Vec::new();
     for (thing, enum_variants) in variants {
         if enum_variants.len() <= most {
@@ -136,6 +136,9 @@ fn check_enums(model: &Model, graph: &Graph, scope: Option<NodeId>) -> Vec<Diagn
             continue;
         }
         let type_item = graph.things[thing.index()].item;
+        if policy.clap_derives && model.derives(type_item, &CLAP_DERIVES) {
+            continue;
+        }
         let key = full_name(model, graph, thing);
         let type_name = without_generics(&model.items[type_item.index()].name);
         let mut names: Vec<String> = enum_variants
@@ -221,5 +224,33 @@ mod tests {
                 "p::errors::MegaError".into()
             )]
         );
+    }
+
+    #[test]
+    fn a_wide_enum_of_subcommands_is_spared_only_with_clap_derives() {
+        let mut sample = Sample::new();
+        let m = sample.module("args");
+        let wide = |sample: &mut Sample, name: &str, derive: &str| {
+            let ty = sample.item(m, name, ItemKind::Type);
+            for i in 0..=MOST_VARIANTS {
+                sample.member(ty, m, &format!("{name}::V{i}"), ItemKind::Variant);
+            }
+            sample.model.derives.insert(ty, vec![derive.to_owned()]);
+        };
+        wide(&mut sample, "Command", "Subcommand");
+        // Another derive is no command line's schema.
+        wide(&mut sample, "Choice", "Debug");
+        let both = [
+            (Lint::Size(SizeLint::WideEnum), "p::args::Choice".into()),
+            (Lint::Size(SizeLint::WideEnum), "p::args::Command".into()),
+        ];
+        let sorted = |sample: &Sample| {
+            let mut found = report(sample);
+            found.sort();
+            found
+        };
+        assert_eq!(sorted(&sample), both);
+        sample.model.settings.wide_enum.clap_derives = true;
+        assert_eq!(sorted(&sample), both[..1]);
     }
 }

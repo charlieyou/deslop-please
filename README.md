@@ -129,7 +129,10 @@ opt-in = ["rename-getter", "redundant-reexport"]
 # that a `cfg` attribute builds only for `test` or one of these features test
 # code, as `#[cfg(test)] mod` makes a module: `#[cfg(any(test, feature =
 # "test-utils"))] pub fn fixture()` is no candidate for `test-only-pub`, and
-# what it uses, tests use.
+# what it uses, tests use. The index turns on each of them that a member
+# declares, so that code only a test feature builds, such as a
+# `#[cfg(all(test, feature = "export"))] mod`, is seen, and code behind
+# `cfg(not(feature = ..))` of one is not.
 test-features = ["test-utils"]
 
 [rename-getter]
@@ -188,8 +191,9 @@ fold-siblings = true
 # `shared-mutable-bag` judges it, not `field-leak`. A `pub(crate)` or
 # `pub(super)` field still guards it from others.
 plain-data = true
-# Code in a type's module is inside it for its private fields, as rustc
-# lets it be; a private field it alone uses keeps the struct guarding.
+# Code in a type's module is inside it for its fields that are not `pub`:
+# private, `pub(super)` or `pub(crate)`, which rustc lets it use; such a
+# field it alone uses keeps the struct guarding.
 home-module = true
 
 [shared-mutable-bag]
@@ -213,12 +217,13 @@ most-functions = 20    # the most working functions a type may show; default 15
 
 [wide-enum]
 most-variants = 30     # default 25
+clap-derives = true    # an enum deriving clap's `Parser`, `Args` or `Subcommand` may be wide
 
 [wide-signature]
 most-params = 8        # outside the kernel; default 7
-# A private function called from one place, not counting its calls of
-# itself, may take any number: a struct of its parameters would be built
-# once, for that one call.
+# A function that is not `pub` (private, `pub(super)` or `pub(crate)`),
+# called from one place, not counting its calls of itself, may take any
+# number: a struct of its parameters would be built once, for that one call.
 single-call-site = true
 
 [positional-trap]

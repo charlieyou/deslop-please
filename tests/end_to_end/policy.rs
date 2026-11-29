@@ -432,7 +432,8 @@ fn a_layer_sets_the_fan_out_limit_from_it_up_and_another_crate_counts_by_its_top
 }
 
 #[test]
-fn plain_data_is_a_bag_and_a_types_module_is_inside_it_for_its_private_fields_when_configured() {
+fn plain_data_is_a_bag_and_a_types_module_is_inside_it_for_its_fields_but_pub_ones_when_configured()
+{
     let lib = "//! Data.\n\
 pub mod data {
     pub struct Plain { pub a: Vec<u32>, pub b: Vec<u32>, pub c: Vec<u32> }
@@ -451,10 +452,17 @@ pub mod data {
         pub fn new() -> Crated { Crated { g: Vec::new(), h: Vec::new(), i: Vec::new() } }
         pub fn total(&self) -> usize { self.i.len() }
     }
+    pub struct Scoped { pub(crate) j: Vec<u32>, pub(crate) k: Vec<u32>, pub m: Vec<u32> }
+    impl Scoped {
+        pub fn new() -> Scoped { Scoped { j: Vec::new(), k: Vec::new(), m: Vec::new() } }
+        pub fn total(&self) -> usize { self.m.len() }
+    }
+    pub fn stir(scoped: &mut Scoped) { scoped.j.push(1); scoped.m.push(2); }
 }
 pub mod x {
     pub fn grow(plain: &mut crate::data::Plain) { plain.a.push(1); }
     pub fn fill(crated: &mut crate::data::Crated) { crated.g.push(1); }
+    pub fn stir(scoped: &mut crate::data::Scoped) { scoped.k.push(1); }
 }
 pub mod y {
     pub fn grow(plain: &mut crate::data::Plain) { plain.b.push(1); }
@@ -493,13 +501,17 @@ pub mod y {
     )
     .unwrap();
     // `poke` may use the private `e`, not the `pub` `d`; a `pub(crate)`
-    // field still guards `Crated`, which is no plain data.
+    // field still guards `Crated`, which is no plain data. `stir` may use
+    // the `pub(crate)` `j` too, which `Scoped` then keeps, but not the `pub`
+    // `m`.
     assert_eq!(
         leaks(keys(&workspace)),
         [
             "field-leak bags::data::Crated::g",
             "field-leak bags::data::Crated::h",
             "field-leak bags::data::Kept::d",
+            "field-leak bags::data::Scoped::k",
+            "field-leak bags::data::Scoped::m",
             "shared-mutable-bag bags::data::Plain",
         ]
     );
@@ -617,6 +629,61 @@ pub mod support { pub fn make() -> crate::Probe<u8, u16> { crate::Probe { a: 1, 
     assert_eq!(
         surface(keys(&workspace)),
         ["over-public core_t::after", "test-only-pub core_t::raw"]
+    );
+}
+
+#[test]
+fn a_test_feature_that_a_member_declares_is_on_in_the_index() {
+    let lib = "//! App.\n\
+mod api {
+    pub(crate) fn reply() -> u32 { 1 }
+    pub(crate) fn status() -> u32 { 2 }
+    pub(crate) fn handle() -> u32 { reply() + status() }
+}
+pub fn serve() -> u32 { api::handle() }
+#[cfg(all(test, feature = \"export\"))]
+mod export {
+    #[test]
+    fn names() { assert_eq!(crate::api::reply(), 1); }
+}
+";
+    let workspace = scratch_workspace(
+        "test_feature_index",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\
+                 [features]\nexport = []\n[workspace]\n",
+            ),
+            ("src/lib.rs", lib),
+        ],
+    );
+    let surface = |keys: Vec<String>| -> Vec<String> {
+        keys.into_iter()
+            .filter(|key| key.starts_with("test-only-pub ") || key.starts_with("over-public "))
+            .collect()
+    };
+    // Off, `export` hides that a test uses `reply`, which looks too wide.
+    assert_eq!(
+        surface(keys(&workspace)),
+        [
+            "over-public app::api::reply",
+            "over-public app::api::status"
+        ]
+    );
+    // On, the test's use shows; a test feature that no member declares is
+    // none to turn on.
+    std::fs::write(
+        workspace.join("deslop-please.toml"),
+        "test-features = [\"export\", \"absent\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        surface(keys(&workspace)),
+        [
+            "over-public app::api::status",
+            "test-only-pub app::api::reply"
+        ]
     );
 }
 
@@ -1068,7 +1135,13 @@ fn a_private_function_called_once_may_be_wide_and_a_run_of_one_type_is_a_trap_wh
          fn twice({eight}) -> u64 {{ {sum} }}\n\
          fn deep(n: u32, {eight}) -> u64 {{ if n == 0 {{ {sum} }} else {{ deep(n - 1, a, b, c, d, e, f, g, h) }} }}\n\
          pub fn public({eight}) -> u64 {{ {sum} }}\n\
-         pub fn run() -> u64 {{ once({call}) + twice({call}) + twice({call}) + deep(2, {call}) }}\n\
+         pub mod m {{\n    \
+             pub(crate) fn crated({eight}) -> u64 {{ {sum} }}\n    \
+             pub(crate) fn crated_twice({eight}) -> u64 {{ {sum} }}\n\
+         }}\n\
+         use m::crated;\n\
+         pub fn run() -> u64 {{ once({call}) + twice({call}) + twice({call}) + deep(2, {call}) + crated({call}) }}\n\
+         pub fn again() -> u64 {{ m::crated_twice({call}) + m::crated_twice({call}) + public({call}) }}\n\
          pub fn slots(a: Vec<u32>, b: Vec<u32>, c: Vec<u32>, d: Vec<u64>) -> usize {{ a.len() + b.len() + c.len() + d.len() }}\n\
          pub fn pairs(a: Vec<u32>, b: Vec<u32>, c: Vec<u64>) -> usize {{ a.len() + b.len() + c.len() }}\n"
     );
@@ -1089,12 +1162,15 @@ fn a_private_function_called_once_may_be_wide_and_a_run_of_one_type_is_a_trap_wh
     };
     let all = [
         "wide-signature wide::deep",
+        "wide-signature wide::m::crated",
+        "wide-signature wide::m::crated_twice",
         "wide-signature wide::once",
         "wide-signature wide::public",
         "wide-signature wide::twice",
     ];
     assert_eq!(sized(keys(&workspace)), all);
-    // Its call of itself is no call site.
+    // Its call of itself is no call site, and a `pub(crate)` function's one
+    // caller in another module, which imports it, is its one call site.
     std::fs::write(
         workspace.join("deslop-please.toml"),
         "[wide-signature]\nsingle-call-site = true\n[positional-trap]\nsame-type-run = 3\n",
@@ -1104,6 +1180,7 @@ fn a_private_function_called_once_may_be_wide_and_a_run_of_one_type_is_a_trap_wh
         sized(keys(&workspace)),
         [
             "positional-trap wide::slots",
+            "wide-signature wide::m::crated_twice",
             "wide-signature wide::public",
             "wide-signature wide::twice",
         ]

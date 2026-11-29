@@ -198,6 +198,8 @@ pub struct FunctionText {
     /// Its body is only a field of `self`, borrowed or not: `self.head`,
     /// `&self.items`, `&mut self.items` or `&self.items[..]`.
     pub bare: bool,
+    /// Its body has an `if` or a `match`: it chooses what it hands out.
+    pub picks: bool,
     /// What comes before the body, as [`normalized`] tokens.
     signature: Vec<String>,
 }
@@ -850,15 +852,7 @@ impl Source {
                     (t.kind == Kind::Literal && !field)
                         || matches!(self.text(*t), "if" | "match" | "true" | "false")
                 });
-                let branches = body_tokens
-                    .iter()
-                    .filter(|t| {
-                        matches!(
-                            self.text(**t),
-                            "if" | "match" | "for" | "while" | "loop" | "&&" | "||"
-                        )
-                    })
-                    .count() as u32;
+                let branches = self.branches(body_tokens);
                 let fp = metrics::body_fingerprint(&self.text, param_tokens, body_tokens);
                 (branches, fp, decides)
             }
@@ -1105,6 +1099,7 @@ impl Source {
             returns_copies: hands_out.copies,
             lends_to_read: hands_out.to_read,
             bare: self.bare(body),
+            picks: body.iter().any(|t| matches!(self.text(*t), "if" | "match")),
             signature,
         })
     }
@@ -1472,7 +1467,12 @@ mod tests {
             "pub fn with<R>(&self, f: impl FnOnce(&Credentials) -> R) -> R {\n    f(&self.credentials.borrow())\n}".into(),
         );
         let text = getter.function(getter.whole()).unwrap();
-        assert!(!text.computes);
+        assert!(!text.computes && !text.picks);
+        let picker = Source::new(
+            "pub fn street(&self, at: u8) -> Option<&u32> {\n    match at { 1 => Some(&self.flop), _ => None }\n}".into(),
+        );
+        let picks = picker.function(picker.whole()).unwrap();
+        assert!(!picks.computes && picks.picks);
         let field =
             Source::new("#[allow(x)]\npub(crate) credentials: RefCell<crate::Credentials>".into());
         let types = field.field_types(field.whole());
@@ -1588,6 +1588,35 @@ pub use g::Item;\n";
         let source = Source::new(code.into());
         let (m, _) = source.function_info(source.whole()).unwrap();
         assert_eq!((m.lines, m.branches, m.params), (5, 3, 3));
+
+        let branches = |body: &str| {
+            let source = Source::new(format!("fn f(a: bool, b: bool, c: bool) {{ {body} }}"));
+            source.function_info(source.whole()).unwrap().0.branches
+        };
+        for (body, count) in [
+            // One run of one operator is one decision, however long.
+            ("if a && b && c && a {}", 2),
+            ("let x = a || b || c;", 1),
+            // Each switch of operator is another, inside brackets too.
+            ("if a && b || c {}", 3),
+            ("if a && (b || c) && a {}", 3),
+            // A statement, an arm or a block's end ends a run.
+            ("if a && b {} else if b && c {}", 4),
+            ("if a && b { 1 } else { 2 }; let x = b && c;", 3),
+            ("match a { true => b && c, false => b && a }", 3),
+            ("let x = { a && b }; let y = { b && c };", 2),
+            // A closure's `||` and a double borrow are no operators.
+            ("let f = || a; let g = move || b; let r = &&a;", 0),
+            ("v.iter().filter(|&&x| x && a).count();", 1),
+            ("call(|| a && b, || c);", 1),
+            // Neither a comparison's `=`, a let chain nor a turbofish ends one.
+            ("if x >= lo && x <= hi && y >= lo {}", 2),
+            ("if let Some(a) = p && let Some(b) = q && a > b {}", 2),
+            ("let x = a && f::<A, B>() && b;", 1),
+            ("let n = f::<{ 1 << 3 }>(); if a && b {}", 2),
+        ] {
+            assert_eq!(branches(body), count, "{body}");
+        }
 
         let dto = Source::new(
             "#[derive(Debug, Serialize, Deserialize)]\npub struct Dto { a: u32 }".into(),

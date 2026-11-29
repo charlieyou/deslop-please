@@ -140,6 +140,65 @@ impl Source {
         at
     }
 
+    /// The branching points of `body`: each `if`, `match`, `for`, `while`
+    /// and `loop`, and each run of one short-circuit operator in a
+    /// condition, as a reader takes it in: `a && b && c` is one decision,
+    /// `a && b || c` two. A statement, a list's item, an arm and a block end
+    /// a run. A `||` that opens a closure and a `&&` that borrows twice are
+    /// no operators.
+    pub(super) fn branches(&self, body: &[Token]) -> u32 {
+        let mut count = 0;
+        // By open bracket, innermost last, the operator of the run its
+        // expression is in.
+        let mut runs: Vec<Option<&str>> = vec![None];
+        let mut previous: Option<Token> = None;
+        let mut at = 0;
+        while at < body.len() {
+            let token = body[at];
+            let text = self.text(token);
+            let run = runs.last_mut().expect("the body's own run is never closed");
+            match text {
+                "if" | "match" | "for" | "while" | "loop" => {
+                    count += 1;
+                    *run = None;
+                }
+                "&&" | "||" if previous.is_some_and(|p| self.ends_operand(p)) => {
+                    if *run != Some(text) {
+                        count += 1;
+                        *run = Some(text);
+                    }
+                }
+                ";" | "," | "=>" => *run = None,
+                // A turbofish's commas are a type's; one that holds a
+                // bracket, such as `{ 1 << 3 }`, is read token by token.
+                "::" if body.get(at + 1).is_some_and(|t| self.is(*t, "<"))
+                    && let end = self.past_angles_in(body, at + 1)
+                    && body[at + 1..end]
+                        .iter()
+                        .all(|t| !matches!(t.kind, Kind::Open | Kind::Close)) =>
+                {
+                    at = end;
+                    previous = body.get(at - 1).copied();
+                    continue;
+                }
+                _ => match token.kind {
+                    Kind::Open => runs.push(None),
+                    Kind::Close if runs.len() > 1 => {
+                        runs.pop();
+                        // A block's end ends the statement it is in.
+                        if text == "}" {
+                            *runs.last_mut().expect("one run is left") = None;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            previous = Some(token);
+            at += 1;
+        }
+        count
+    }
+
     /// Whether an operator after `token` stands between two operands.
     pub(super) fn ends_operand(&self, token: Token) -> bool {
         match token.kind {

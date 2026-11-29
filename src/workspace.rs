@@ -31,6 +31,8 @@ pub struct Package {
     pub dependencies: Vec<Dependency>,
     /// Dependency names referenced in `[features]` (e.g. `dep:foo` or `foo/bar`).
     pub feature_deps: HashSet<String>,
+    /// The features its `[features]` declares.
+    pub features: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +157,11 @@ impl Package {
             .is_none_or(|registries| !registries.is_empty());
         let dependencies = parse_dependencies(package);
         let feature_deps = parse_feature_deps(package);
+        let features = package
+            .get("features")
+            .and_then(Value::as_object)
+            .map(|features| features.keys().cloned().collect())
+            .unwrap_or_default();
         Ok(Package {
             crate_name: library_name.unwrap_or_else(|| name.replace('-', "_")),
             version: text(package, "version")?.to_owned(),
@@ -164,6 +171,7 @@ impl Package {
             targets,
             dependencies,
             feature_deps,
+            features,
         })
     }
 }

@@ -257,25 +257,27 @@ pub fn parse(s: &str) -> bool {
 fn over_public_asks_no_narrowing_that_makes_a_field_leak_and_counts_a_structs_fields() {
     let workspace = private_pair(
         "fields_over_public",
-        "//! Core.\nmod walk;\n\
+        "//! Core.\npub mod walk;\n\
          pub fn solve() -> u32 { walk::run(walk::Ctx::new()) + walk::pair(walk::Pair::new()) }\n",
-        "fn main() { println!(\"{}\", core_t::solve()); }\n",
+        "fn main() {\n    let (ctx, pair) = (core_t::walk::Ctx::new(), core_t::walk::Pair::new());\n    \
+         println!(\"{} {} {}\", core_t::walk::run(ctx), core_t::walk::pair(pair), core_t::solve());\n}\n",
         &[
             // `seat` is used only in `walk`, and `lanes` and `tau` in
-            // `walk::child` too.
+            // `walk::child` too; `a` and `b` only in `walk`. `app` uses `Ctx`
+            // and `Pair`, which stay `pub`.
             (
                 "core/src/walk/mod.rs",
                 "mod child;\n\
-                 pub(crate) struct Ctx { pub(crate) seat: u32, pub(crate) lanes: Vec<u32>, pub(crate) tau: Vec<u32> }\n\
+                 pub struct Ctx { pub seat: u32, pub(crate) lanes: Vec<u32>, pub(crate) tau: Vec<u32> }\n\
                  impl Ctx {\n    \
-                 pub(crate) fn new() -> Ctx { Ctx { seat: 1, lanes: vec![1], tau: Vec::new() } }\n    \
+                 pub fn new() -> Ctx { Ctx { seat: 1, lanes: vec![1], tau: Vec::new() } }\n    \
                  fn total(&self) -> u32 { self.seat + self.lanes.len() as u32 + self.tau.len() as u32 }\n}\n\
-                 pub(crate) fn run(mut ctx: Ctx) -> u32 { ctx.seat += 1; child::grow(&mut ctx); ctx.total() }\n\
-                 pub(crate) struct Pair { pub(crate) a: Vec<u32>, pub(crate) b: Vec<u32> }\n\
+                 pub fn run(mut ctx: Ctx) -> u32 { ctx.seat += 1; child::grow(&mut ctx); ctx.total() }\n\
+                 pub struct Pair { pub a: Vec<u32>, pub b: Vec<u32> }\n\
                  impl Pair {\n    \
-                 pub(crate) fn new() -> Pair { Pair { a: Vec::new(), b: Vec::new() } }\n    \
+                 pub fn new() -> Pair { Pair { a: Vec::new(), b: Vec::new() } }\n    \
                  fn len(&self) -> usize { self.a.len() + self.b.len() }\n}\n\
-                 pub(crate) fn pair(mut p: Pair) -> u32 { p.a.push(1); p.b.push(2); p.len() as u32 }\n",
+                 pub fn pair(mut p: Pair) -> u32 { p.a.push(1); p.b.push(2); p.len() as u32 }\n",
             ),
             (
                 "core/src/walk/child.rs",
@@ -313,10 +315,10 @@ fn over_public_asks_no_narrowing_that_makes_a_field_leak_and_counts_a_structs_fi
         report.contains("`Ctx` has 3 fields more visible than their uses need"),
         "{report}"
     );
-    // Private, `seat` would be `walk`'s own, so `Ctx` would keep a field and
-    // `lanes` and `tau`, which `child` pushes to, would leak. Private one at
-    // a time, `a` or `b` would leave the other leaking, but together `Pair`
-    // keeps both.
+    // Narrowed from `pub`, `seat` would be `walk`'s own, so `Ctx` would keep
+    // a field and `lanes` and `tau`, which `child` pushes to, would leak.
+    // Narrowed one at a time, `a` or `b` would leave the other leaking, but
+    // together `Pair` keeps both.
     std::fs::write(
         workspace.join("deslop-please.toml"),
         "[allow]\nceilings = true\n[field-leak]\nhome-module = true\n",

@@ -337,6 +337,9 @@ pub enum Wrapper {
         whole: bool,
         /// Its body is only the field, borrowed or not: `&self.items`.
         bare: bool,
+        /// It chooses which field to hand out, by an `if` or a `match`: a
+        /// lookup by key or by state, which no field's own path gives.
+        picks: bool,
     },
 }
 

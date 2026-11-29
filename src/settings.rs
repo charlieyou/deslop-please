@@ -69,7 +69,9 @@ pub struct Settings {
     pub allow: Allow,
     /// Features that build code only for tests, such as `test-utils`. Set,
     /// even empty, it makes an item that a `cfg` attribute builds only for
-    /// `test` or these features test code, as a module is.
+    /// `test` or these features test code, as a module is. The index turns
+    /// on each that a member declares, so code behind `cfg(not(feature =
+    /// ..))` of one goes unchecked.
     pub test_features: Option<Vec<String>>,
 }
 
@@ -148,6 +150,9 @@ pub struct WideType {
 pub struct WideEnum {
     /// The most variants an enum may have; default 25.
     pub most_variants: Option<usize>,
+    /// An enum deriving clap's `Parser`, `Args` or `Subcommand` is a command
+    /// line's schema, one variant a subcommand.
+    pub clap_derives: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -155,7 +160,8 @@ pub struct WideEnum {
 pub struct WideSignature {
     /// The most parameters a function outside the kernel may take; default 7.
     pub most_params: Option<usize>,
-    /// A private function called from one place, not counting its calls of
+    /// A function that is not `pub` (private, `pub(super)` or
+    /// `pub(crate)`), called from one place, not counting its calls of
     /// itself, may take any number: a struct of its parameters would be
     /// built once, for that one call.
     pub single_call_site: bool,
@@ -186,8 +192,9 @@ pub struct FieldLeak {
     /// A struct whose fields are all `pub` is plain data, which guards
     /// nothing: `shared-mutable-bag` judges it, not `field-leak`.
     pub plain_data: bool,
-    /// Code in a type's home module is inside it for its private fields,
-    /// which rustc lets that module use.
+    /// Code in a type's home module is inside it for its fields that are
+    /// not `pub` (private, `pub(super)` or `pub(crate)`), which rustc lets
+    /// that module use.
     pub home_module: bool,
 }
 

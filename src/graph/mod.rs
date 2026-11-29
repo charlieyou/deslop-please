@@ -239,6 +239,7 @@ mod tests {
             to_read: true,
             whole: false,
             bare: true,
+            picks: false,
         };
         // `fn items(&self) -> &Vec<u32> { self.inner.items() }`
         let forwarder = sample.member(queue, a, "Queue::items", ItemKind::Function);

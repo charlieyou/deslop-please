@@ -1,9 +1,11 @@
 //! `wide-directory` and `long-file`: how the code is laid out in files. A
 //! reader takes in a directory by listing it and finds their way in a file by
 //! scrolling through it, so each has a most it holds. A directory's members
-//! are its Rust files and its directories that hold Rust files; a file's
-//! lines are all of them, blank and comment lines too; test code counts like
-//! any other. A directory concerns a crate or module when one of its files is
+//! are its Rust files and its directories that hold Rust files, but not its
+//! `mod.rs`, which is the directory's own module, nor, where another member
+//! holds production code, a member of tests alone, such as `tests/`. A
+//! file's lines are all of them, blank and comment lines too, test code
+//! included. A directory concerns a crate or module when one of its files is
 //! below it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,22 +38,60 @@ pub fn check(model: &Model, scope: Option<NodeId>) -> Vec<Diagnostic> {
             (lines > most && concerned(file)).then(|| long_file(file, lines, most))
         })
         .collect();
-    // By directory, its members, and whether a file below it is in scope.
-    let mut directories: BTreeMap<&str, (BTreeSet<&str>, bool)> = BTreeMap::new();
+    let tests = |file: &File| file.test || model.tree.is_test(file.module);
+    // By directory, its members, each with whether a file below it is no
+    // test code, and whether a file below it is in scope.
+    let mut directories: BTreeMap<&str, Directory> = BTreeMap::new();
     for file in &model.files {
         for (directory, member) in holders(&file.path) {
-            let (members, below) = directories.entry(directory).or_default();
-            members.insert(member);
-            *below |= concerned(file);
+            let held = directories.entry(directory).or_default();
+            *held.members.entry(member).or_default() |= !tests(file);
+            held.concerned |= concerned(file);
         }
     }
     diagnostics.extend(
         directories
             .iter()
-            .filter(|(_, (members, below))| *below && members.len() > MOST_MEMBERS)
-            .map(|(directory, (members, _))| wide_directory(model, directory, members)),
+            .map(|(directory, held)| (directory, held, held.counted()))
+            .filter(|(_, held, counted)| held.concerned && counted.len() > MOST_MEMBERS)
+            .map(|(directory, held, counted)| {
+                wide_directory(model, directory, &held.members, &counted)
+            }),
     );
     diagnostics
+}
+
+/// The file that declares its directory's modules, which rustc reads in
+/// that directory whatever `#[path]` names it by.
+const MOD_RS: &str = "mod.rs";
+
+/// What a directory holds.
+#[derive(Default)]
+struct Directory<'a> {
+    /// Its members, each with whether a file below it is no test code.
+    members: BTreeMap<&'a str, bool>,
+    /// Whether a file below it is in scope.
+    concerned: bool,
+}
+
+impl<'a> Directory<'a> {
+    /// The members a reader takes in by listing it: not its `mod.rs`, which
+    /// is the directory's own module, and, where another member holds
+    /// production code, no member of tests alone, such as its `tests/`.
+    fn counted(&self) -> BTreeSet<&'a str> {
+        let listed: Vec<(&'a str, bool)> = self
+            .members
+            .iter()
+            .filter(|&(&name, _)| name != MOD_RS)
+            .map(|(&name, &production)| (name, production))
+            .collect();
+        let production = listed.iter().any(|&(_, production)| production);
+        listed
+            .into_iter()
+            .filter(|&(_, member_production)| member_production || !production)
+            .map(|(name, _)| name)
+            .collect()
+    }
 }
 
 /// Each directory that holds `path`, outermost first, `""` for the root, with
@@ -114,8 +154,14 @@ fn long_file(file: &File, lines: usize, most: usize) -> Diagnostic {
     }
 }
 
-/// The report of `directory`, which holds `members`.
-fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> Diagnostic {
+/// The report of `directory`, which holds `members`, of which it counts
+/// `counted`.
+fn wide_directory(
+    model: &Model,
+    directory: &str,
+    members: &BTreeMap<&str, bool>,
+    counted: &BTreeSet<&str>,
+) -> Diagnostic {
     let inside = if directory.is_empty() {
         String::new()
     } else {
@@ -126,11 +172,11 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
     } else {
         inside.as_str()
     };
-    let (directories, files): (Vec<String>, Vec<String>) = members
+    let (directories, files): (Vec<String>, Vec<String>) = counted
         .iter()
         .map(|&member| member.to_owned())
         .partition(|member| member.ends_with('/'));
-    let notes = [
+    let mut notes: Vec<String> = [
         (files, "file", "files"),
         (directories, "directory", "directories"),
     ]
@@ -141,11 +187,19 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
         format!("{} {noun}: {}", names.len(), listed(&names))
     })
     .collect();
+    let uncounted: Vec<String> = members
+        .keys()
+        .filter(|member| !counted.contains(*member))
+        .map(|&member| member.to_owned())
+        .collect();
+    if !uncounted.is_empty() {
+        notes.push(format!("not counted: {}", listed(&uncounted)));
+    }
     // The file that declares its modules: in it, or beside it.
     let beside = format!("{directory}.rs");
     let declaring = ["mod.rs", "lib.rs", "main.rs"]
         .into_iter()
-        .filter(|name| members.contains(name))
+        .filter(|name| members.contains_key(name))
         .map(|name| format!("{inside}{name}"))
         .chain(
             (!directory.is_empty() && model.files.iter().any(|file| file.path == beside))
@@ -157,13 +211,13 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
         key: shown.to_owned(),
         message: format!(
             "`{shown}` is wide: it holds {} files and directories, more than {MOST_MEMBERS}",
-            members.len()
+            counted.len()
         ),
         location: declaring.map(|file| Location { file, line: 1 }),
         notes,
         picture: Picture::Bar {
             label: "holds".to_owned(),
-            length: members.len(),
+            length: counted.len(),
             most: MOST_MEMBERS,
         },
     }
@@ -204,8 +258,12 @@ mod tests {
         for name in letters(14) {
             sample.module(&name);
         }
+        // `tests/` and `tests.rs` hold tests alone.
+        let tests = sample.module("tests");
+        sample.model.tree.node_mut(tests).test = true;
+        sample.file(tests, "src/tests/mod.rs", 1);
         assert_eq!(keys(&sample, None), Vec::<String>::new());
-        sample.module("o::p");
+        sample.module("z::y");
         let diagnostics = check(&sample.model, None);
         assert_eq!(diagnostics.len(), 1);
         let wide = &diagnostics[0];
@@ -225,7 +283,8 @@ mod tests {
             wide.notes,
             [
                 "15 files: a.rs, b.rs, c.rs, d.rs, e.rs, f.rs, g.rs, +8 more",
-                "1 directory: o/",
+                "1 directory: z/",
+                "not counted: tests.rs, tests/",
             ]
         );
         assert_eq!(
@@ -236,6 +295,34 @@ mod tests {
                 most: 15
             }
         );
+    }
+
+    #[test]
+    fn a_production_mod_rs_does_not_make_its_test_files_uncounted() {
+        let (mut sample, _) = crate_p();
+        let fixtures = sample.module("fixtures");
+        sample.file(fixtures, "src/fixtures/mod.rs", 1);
+        let tests = sample.module("fixtures::tests");
+        sample.model.tree.node_mut(tests).test = true;
+        sample.model.files.pop();
+        for name in letters(16) {
+            sample.file(tests, &format!("src/fixtures/{name}.rs"), 1);
+        }
+        assert_eq!(keys(&sample, None), ["wide-directory src/fixtures/"]);
+    }
+
+    #[test]
+    fn a_directory_of_tests_alone_counts_them_but_not_its_mod_rs() {
+        let (mut sample, _) = crate_p();
+        let tests = sample.module("tests");
+        sample.model.tree.node_mut(tests).test = true;
+        sample.file(tests, "src/tests/mod.rs", 1);
+        for name in letters(15) {
+            sample.file(tests, &format!("src/tests/{name}.rs"), 1);
+        }
+        assert_eq!(keys(&sample, None), Vec::<String>::new());
+        sample.file(tests, "src/tests/z.rs", 1);
+        assert_eq!(keys(&sample, None), ["wide-directory src/tests/"]);
     }
 
     #[test]

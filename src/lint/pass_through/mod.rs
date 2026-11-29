@@ -63,11 +63,14 @@ fn check_wrappers(
                 lent,
                 copied,
                 whole,
+                picks,
                 ..
             } => {
                 // Consuming builders (`fn with_x(mut self, x: X) -> Self`) are
-                // ergonomic chaining helpers, not redundant accessors.
-                if *whole || item.visibility == Visibility::Private {
+                // ergonomic chaining helpers, not redundant accessors; one
+                // that picks a field by a key or by state gives what no
+                // field's own path does.
+                if *whole || *picks || item.visibility == Visibility::Private {
                     continue;
                 }
                 let exposed: Vec<ItemId> = lent.iter().chain(copied).copied().collect();
@@ -314,6 +317,7 @@ mod tests {
                 to_read: true,
                 whole: false,
                 bare: true,
+                picks: false,
             },
         );
 
@@ -327,9 +331,27 @@ mod tests {
                 to_read: true,
                 whole: false,
                 bare: true,
+                picks: false,
             },
         );
 
+        assert_eq!(keys(&sample), ["p::canon::Canon::engine"]);
+
+        // `fn by_street(&self, street: u8) -> Option<&Engine> { match street
+        // { 1 => Some(&self.engine), _ => None } }` maps a key to the field.
+        let picker = sample.member(ty, m, "Canon::by_street", ItemKind::Function);
+        sample.model.items[picker.index()].visibility = Visibility::Pub;
+        sample.model.wrappers.insert(
+            picker,
+            Wrapper::Accessor {
+                lent: vec![pub_field],
+                copied: vec![],
+                to_read: true,
+                whole: false,
+                bare: false,
+                picks: true,
+            },
+        );
         assert_eq!(keys(&sample), ["p::canon::Canon::engine"]);
     }
 
