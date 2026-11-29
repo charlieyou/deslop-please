@@ -154,13 +154,15 @@ positional-trap = "bools" # report bool flags only, not runs of numbers; default
 
 # What tests may widen. By default a test's use never justifies visibility.
 # With "justify", a test's use does, but only for an item that production
-# code uses too, and only in the crates listed. Test fixtures belong in a
-# module named `tests`, `test`, `test_*` or `*_tests`, which is test code.
+# code uses too. External tests justify `pub` only in the crates listed;
+# tests in the crate justify `pub(crate)` in every crate. Test fixtures
+# belong in a module named `tests`, `test`, `test_*` or `*_tests`, which is
+# test code.
 [test-only-pub]
 crates = ["core", "ids"]
-external-tests = "justify" # tests of other packages, of `tests/` and `benches/`, and consumers', for `pub`
+external-tests = "justify" # tests of other packages, of `tests/` and `benches/`, and consumers', for `pub` in `crates`
                            # "own-package": only the package's own `tests/` and `benches/`
-crate-tests = "justify"    # tests elsewhere in the crate, for `pub(crate)`
+crate-tests = "justify"    # tests elsewhere in the crate, for `pub(crate)`, in every crate
 
 # Where `Result<_, String>` is fine. By default no function may return it.
 [string-error]

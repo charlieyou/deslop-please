@@ -249,14 +249,16 @@ pub struct StringError {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct TestOnlyPub {
-    /// The crates, by package or crate name, that the policy is for; in
-    /// others every test use is reported as today.
+    /// The crates, by package or crate name, whose `pub` items
+    /// `external_tests` is for; in others every external test use is
+    /// reported.
     pub crates: Vec<String>,
     /// Tests in other packages, in the crate's own `tests/` and `benches/`,
-    /// and a consumer's tests, for a `pub` item. `own-package` takes only
-    /// the package's own `tests/` and `benches/`.
+    /// and a consumer's tests, for a `pub` item of a crate of `crates`.
+    /// `own-package` takes only the package's own `tests/` and `benches/`.
     pub external_tests: TestUse,
-    /// Tests elsewhere in the crate, for a `pub(crate)` item.
+    /// Tests elsewhere in the crate, for a `pub(crate)` item, in every
+    /// crate: no other crate sees the item, so `crates` does not limit it.
     pub crate_tests: TestUse,
 }
 

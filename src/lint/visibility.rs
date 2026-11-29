@@ -649,19 +649,20 @@ fn is_over_scoped(model: &Model, id: ItemId, usage: &Usage) -> bool {
     let listed = tree
         .package_of(module)
         .is_some_and(|package| lists(&policy.crates, &tree.node(package).name));
-    // What the crate's settings let tests justify.
-    let justified = |by: TestUse, test_used: bool| listed && by == TestUse::Justify && test_used;
-    let external_tests = match policy.external_tests {
-        TestUse::OwnPackage => listed && usage.test_own_target,
-        by => justified(by, usage.test_external_to_lib),
-    };
+    // External tests justify `pub` in the crates listed only; tests in the
+    // crate justify `pub(crate)` in every crate, as no other crate sees it.
+    let external_tests = listed
+        && match policy.external_tests {
+            TestUse::Report => false,
+            TestUse::Justify => usage.test_external_to_lib,
+            TestUse::OwnPackage => usage.test_own_target,
+        };
+    let crate_tests = policy.crate_tests == TestUse::Justify && usage.test_outside_home;
     match item.visibility {
         Visibility::Pub => !usage.prod_used || !(usage.prod_external_to_lib || external_tests),
         Visibility::Restricted => {
             (!usage.prod_used && usage.test_used)
-                || (usage.prod_used
-                    && !(usage.prod_outside_home
-                        || justified(policy.crate_tests, usage.test_outside_home)))
+                || (usage.prod_used && !(usage.prod_outside_home || crate_tests))
         }
         Visibility::Private => false,
     }
@@ -1225,6 +1226,62 @@ mod tests {
                 (
                     Lint::Surface(SurfaceLint::TestOnlyPub),
                     "p::api::internal_plus_it".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn crate_tests_justify_in_an_unlisted_crate_and_external_tests_do_not() {
+        let mut sample = private_sample();
+        sample.model.settings.test_only_pub = crate::settings::TestOnlyPub {
+            crates: vec!["other".to_owned()],
+            external_tests: TestUse::Justify,
+            crate_tests: TestUse::Justify,
+        };
+        let (api, checks) = (sample.module("api"), sample.module("checks"));
+        let helper = sample.item(api, "helper", ItemKind::Function);
+        let hook = sample.item(api, "hook", ItemKind::Function);
+        let tested = sample.item(api, "tested", ItemKind::Function);
+        sample.model.items[helper.index()].visibility = Visibility::Restricted;
+        sample.model.items[hook.index()].visibility = Visibility::Restricted;
+        sample.model.items[tested.index()].visibility = Visibility::Pub;
+        // Production uses `helper` and `tested` inside `api` only.
+        let run = sample.item(api, "run", ItemKind::Function);
+        sample.refer(run, helper);
+        sample.refer(run, tested);
+        // Test code elsewhere in the crate uses `helper` and `hook`.
+        let unit = sample.item(checks, "unit", ItemKind::Function);
+        for item in [helper, hook] {
+            sample.refer(unit, item);
+            sample.model.references.last_mut().unwrap().test = true;
+        }
+        // The package's integration test uses `tested`.
+        let pkg = sample.module("");
+        sample.file(pkg, "tests/it.rs", 1);
+        let test_file = crate::model::FileId::new(sample.model.files.len() - 1);
+        sample.model.files[test_file.index()].target = Some(TargetKind::Test);
+        sample.model.files[test_file.index()].test = true;
+        let it_fn = sample.item(pkg, "test_it", ItemKind::Function);
+        sample.model.items[it_fn.index()].file = Some(test_file);
+        sample.refer(it_fn, tested);
+        let reference = sample.model.references.last_mut().unwrap();
+        reference.file = test_file;
+        reference.test = true;
+
+        // `p` is not listed: its test module justifies `helper`, which
+        // production uses too, but not `hook`, and its integration test
+        // does not justify `tested`.
+        assert_eq!(
+            report(&sample),
+            vec![
+                (
+                    Lint::Surface(SurfaceLint::TestOnlyPub),
+                    "p::api::hook".into()
+                ),
+                (
+                    Lint::Surface(SurfaceLint::TestOnlyPub),
+                    "p::api::tested".into()
                 ),
             ]
         );

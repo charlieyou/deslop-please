@@ -100,7 +100,7 @@ fn kernel_paths_are_held_to_finite_limits_of_their_own_and_only_when_configured(
 }
 
 #[test]
-fn tests_justify_what_production_uses_too_and_only_in_the_crates_configured() {
+fn tests_justify_what_production_uses_too_and_external_ones_only_in_the_crates_configured() {
     let lib = |name: &str| -> String {
         format!(
             "//! The {name} crate.\n\
@@ -110,9 +110,10 @@ fn tests_justify_what_production_uses_too_and_only_in_the_crates_configured() {
              pub fn inside_only() -> u32 {{ 4 }}\n\
              pub fn checked() -> u32 {{ 6 }}\n\
              pub mod a {{\n    pub(crate) fn helper() -> u32 {{ 5 }}\n    \
+                 pub(crate) fn hook() -> u32 {{ 7 }}\n    \
                  pub fn run() -> u32 {{ helper() + crate::tested() + crate::inside_only() + crate::checked() }}\n}}\n\
              pub mod b {{\n    #[cfg(test)]\n    mod tests {{\n        \
-                 #[test]\n        fn helper() {{ assert_eq!(crate::a::helper(), 5); }}\n    }}\n}}\n"
+                 #[test]\n        fn helper() {{ assert_eq!(crate::a::helper() + crate::a::hook(), 12); }}\n    }}\n}}\n"
         )
     };
     let it = |name: &str| -> String {
@@ -178,6 +179,7 @@ fn tests_justify_what_production_uses_too_and_only_in_the_crates_configured() {
         vec![
             format!("over-public {name}::inside_only"),
             format!("test-only-pub {name}::a::helper"),
+            format!("test-only-pub {name}::a::hook"),
             format!("test-only-pub {name}::tested"),
             format!("test-only-pub {name}::tests_only"),
         ]
@@ -197,11 +199,18 @@ fn tests_justify_what_production_uses_too_and_only_in_the_crates_configured() {
     )
     .unwrap();
     // A test justifies what production uses too, not what only tests use.
+    // External tests justify `pub` in `core_t` only; tests in the crate
+    // justify `pub(crate)` in `other_t` too, which is not listed.
     let mut configured = vec![
         "over-public core_t::inside_only".to_owned(),
+        "test-only-pub core_t::a::hook".to_owned(),
         "test-only-pub core_t::tests_only".to_owned(),
     ];
-    configured.extend(strict("other_t"));
+    configured.extend(
+        strict("other_t")
+            .into_iter()
+            .filter(|key| key != "test-only-pub other_t::a::helper"),
+    );
     configured.push("over-public other_t::checked".to_owned());
     configured.sort();
     assert_eq!(surface(keys(&workspace)), configured);
@@ -216,6 +225,7 @@ fn tests_justify_what_production_uses_too_and_only_in_the_crates_configured() {
     // `pub(crate)` item.
     configured.push("test-only-pub core_t::a::helper".to_owned());
     configured.push("test-only-pub core_t::checked".to_owned());
+    configured.push("test-only-pub other_t::a::helper".to_owned());
     configured.sort();
     assert_eq!(surface(keys(&workspace)), configured);
 }
